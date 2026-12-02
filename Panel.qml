@@ -295,7 +295,18 @@ Panel {
     searchProc.running = true
   }
 
+  // Provider ids end up in helper argv and are later used as site slugs.
+  // Reject anything outside the shape the site uses before it leaves the panel.
+  function isSafeAnimeId(id) {
+    return /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(String(id || ""))
+  }
+
   function selectAnime(id, title) {
+    id = String(id || "")
+    if (!root.isSafeAnimeId(id)) {
+      root.statusText = "Ignoring an invalid result from the provider."
+      return
+    }
     root.pendingStep = 0
     root.selectedAnimeId = id
     root.selectedAnimeTitle = title
@@ -471,6 +482,10 @@ Panel {
   // History row: raw title -> ID. Sorted result == ID.
   function playFromHistory(entry) {
     if (!entry || !entry.id || !entry.episode) return
+    if (!root.isSafeAnimeId(entry.id)) {
+      root.statusText = "Ignoring an invalid history entry."
+      return
+    }
     if (episodesProc.running) episodesProc.running = false
     root.pendingStep = 0
     root.activeTab = 0
@@ -575,6 +590,10 @@ Panel {
           root.searchResults = []
           root.statusText = "Search failed."
         } else {
+          if (!Array.isArray(parsed)) parsed = []
+          parsed = parsed.filter(function(r) {
+            return r && root.isSafeAnimeId(r.id) && typeof r.title === "string"
+          })
           root.searchResults = parsed
           root.statusText = parsed.length === 0 ? "No results." : ""
         }
@@ -1429,6 +1448,10 @@ Panel {
                 anchors.rightMargin: Style.space(12 + episodePill.implicitWidth + 6)
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: {
+                  if (!root.isSafeAnimeId(modelData.id)) {
+                    root.statusText = "Ignoring an invalid history entry."
+                    return
+                  }
                   root.activeTab = 0
                   root.pendingStep = 0
                   root.selectedAnimeId = modelData.id

@@ -1,7 +1,26 @@
 #!/usr/bin/env python3
-import sys, os, subprocess, json, urllib.parse
+import sys, os, re, subprocess, json, urllib.parse
 
 LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anicli-lib.sh")
+
+# Provider output is untrusted. These values are handed to shell snippets and
+# eventually interpolated into sed/awk programs, so accept only the shapes the
+# site actually uses. Keep this in sync with the checks in anicli-lib.sh.
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_EP_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_MODE_RE = re.compile(r"(?:sub|dub)")
+_QUALITY_RE = re.compile(r"[A-Za-z0-9]+")
+_URL_RE = re.compile(r"https?://\S+")
+
+def _valid_id(aid):
+    return isinstance(aid, str) and _ID_RE.fullmatch(aid) is not None
+
+def _valid_ep(ep):
+    return isinstance(ep, str) and _EP_RE.fullmatch(ep) is not None
+
+def _clean_url(value):
+    value = "" if value is None else str(value).strip()
+    return value if _URL_RE.fullmatch(value) else ""
 
 def _sh_dq(s):
     # Escape for embedding inside double quotes in an sh -c script.
@@ -23,19 +42,26 @@ def search(q):
     for line in p.stdout.splitlines():
         if "\t" in line:
             aid,_,title = line.partition("\t")
-            out.append({"id": aid, "title": title})
+            if _valid_id(aid):
+                out.append({"id": aid, "title": title})
     print(json.dumps(out))
 
 def episodes(aid):
+    if not _valid_id(aid):
+        print(json.dumps([])); return
     p = run(f'. "{_sh_dq(LIB)}"; hianime_episodes "$1"', aid)
     out=[]
     for line in p.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) >= 2:
+        if len(parts) >= 2 and re.fullmatch(r"[0-9]+", parts[0]) and _valid_ep(parts[1]):
             out.append({"id": parts[0], "ep": parts[1]})
     print(json.dumps(out))
 
 def play(aid, ep, mode, quality):
+    if not (_valid_id(aid) and _valid_ep(ep) and _MODE_RE.fullmatch(mode)):
+        print(json.dumps({"error":"invalid request"})); return
+    if not _QUALITY_RE.fullmatch(quality or ""):
+        quality = "best"
     script = (
         f'. "{_sh_dq(LIB)}"; '
         'episode_maps="$(hianime_episodes "$1")"; '
@@ -52,8 +78,13 @@ def play(aid, ep, mode, quality):
     for line in p.stdout.splitlines():
         if "=" in line:
             k,_,v=line.partition("="); data[k]=v
-    if "video_link" not in data or not data["video_link"]:
+    video_link = _clean_url(data.get("video_link"))
+    if not video_link:
         print(json.dumps({"error":"no source","stderr":p.stderr.strip()[-200:]})); return
+    data["video_link"] = video_link
+    for key in ("sub_link", "refr"):
+        if key in data:
+            data[key] = _clean_url(data[key])
     print(json.dumps(data))
 
 if __name__ == "__main__":

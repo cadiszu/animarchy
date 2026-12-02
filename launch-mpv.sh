@@ -6,6 +6,12 @@
 # contents drive a kill(), so a shared world-writable location would let
 # another local user symlink it and redirect the write or plant a pid.
 : "${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is required}"
+# The media URL comes from the provider. Require HTTP(S) and pass it after
+# `--` below so a crafted value cannot be parsed as an mpv option.
+case "$1" in
+  http://* | https://*) ;;
+  *) printf 'launch-mpv.sh: refusing non-HTTP media URL\n' >&2; exit 1 ;;
+esac
 PIDFILE="$XDG_RUNTIME_DIR/omarchy-anicli-mpv.pid"
 if [ -f "$PIDFILE" ]; then
   old="$(cat "$PIDFILE" 2>/dev/null)"
@@ -21,8 +27,8 @@ if [ -f "$PIDFILE" ]; then
   fi
 fi
 if [ -n "$3" ]; then
-  mpv --referrer="$2" --sub-file="$3" --force-media-title="$4" "$1" >/dev/null 2>&1 &
+  mpv --referrer="$2" --sub-file="$3" --force-media-title="$4" -- "$1" >/dev/null 2>&1 &
 else
-  mpv --referrer="$2" --force-media-title="$4" "$1" >/dev/null 2>&1 &
+  mpv --referrer="$2" --force-media-title="$4" -- "$1" >/dev/null 2>&1 &
 fi
 echo $! > "$PIDFILE"

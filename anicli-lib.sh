@@ -4,14 +4,17 @@
 # Source: https://github.com/pystardust/ani-cli (GPL-3.0)
 # Copyright (C) the ani-cli contributors.
 #
-# This is lines 1-476 of ani-cli v5.1.0, copied verbatim. It stops just before
+# This was lines 1-476 of ani-cli v5.1.0, copied verbatim. It stops just before
 # the CLI's argument-parsing loop, so it carries the scraping helpers
 # (hianime_search, hianime_episodes, hianime_m3u8, select_quality) and their
 # globals without any interactive UI. The panel sources it to resolve streams
 # directly rather than driving ani-cli's fzf/mpv TUI.
 #
-# Because this is a verbatim excerpt of GPL-3.0 code, animarchy is distributed
-# under GPL-3.0 as well. Do not edit below this header; regenerate instead:
+# Because this is derived from GPL-3.0 code, animarchy is distributed under
+# GPL-3.0 as well. The scraping helpers carry a small local security patch:
+# provider-controlled ids and episode numbers are validated before being
+# interpolated into sed programs. Regenerate from upstream and reapply it
+# rather than dropping it:
 #   head -n 476 /usr/bin/ani-cli > anicli-lib.sh
 
 version_number="5.1.0"
@@ -163,6 +166,24 @@ cleanup() {
 
 # SCRAPING
 
+# Site ids and episode numbers are provider-controlled and are interpolated
+# into sed programs below. Allow only the shapes the site actually uses so a
+# hostile provider cannot smuggle in GNU sed command syntax (notably the `e`
+# command, which executes shell commands).
+hianime_safe_id() {
+    case "$1" in
+        "" | *[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+    return 0
+}
+
+hianime_safe_ep() {
+    case "$1" in
+        "" | *[!0-9.]*) return 1 ;;
+    esac
+    printf "%s" "$1" | grep -Eq '^[0-9]+(\.[0-9]+)?$'
+}
+
 #shellcheck disable=SC2086
 hianime_curl() {
     _response="$($curl_exe -sL -A "$agent" --max-time 10 $cipher_flag -w ' %{http_code}' "$@")" ||
@@ -207,11 +228,13 @@ hianime_search() {
     # the top 10 sidebar repeats the result markup, cut it off before flattening the page
     printf "%s" "$_page" | sed '/id="main-sidebar"/,$d' | tr '\n' ' ' | sed 's|<div class="film-detail">|\n<div class="film-detail">|g' |
         sed -nE 's|.*<h3 class="film-name">[[:space:]]*<a href="[^"]*/([^"/]*)"[[:space:]]*title="([^"]*)".*|\1\t\2|p' |
-        sed -e "s|&#039;|'|g" -e 's|&quot;|"|g' -e "s|&amp;|\&|g"
+        sed -e "s|&#039;|'|g" -e 's|&quot;|"|g' -e "s|&amp;|\&|g" |
+        awk -F '\t' 'NF >= 2 && $1 ~ /^[A-Za-z0-9][A-Za-z0-9_-]*$/'
 }
 
 # get the episodes list of the selected anime. format is (id \t ep_no)
 hianime_episodes() {
+    hianime_safe_id "$1" || return 1
     #shellcheck disable=SC2059
     _page="$(hianime_curl "$(printf "$episodes_api" "${1##*-}")")" || return 1
     # ids from the v5.0 provider have the same shape, so check the slug in the episode links too
@@ -221,6 +244,11 @@ hianime_episodes() {
 
 # resolves episode $1 in mode $2 (sub/dub): sets links (quality >url per line), sub_link, mal_id and refr
 hianime_m3u8() {
+    hianime_safe_ep "$1" || return 1
+    case "$2" in
+        sub | dub) ;;
+        *) return 1 ;;
+    esac
     _ep_id=$(printf "%s" "$episode_maps" | sed -nE "s|^([0-9]+)\t${1}$|\1|p")
     #shellcheck disable=SC2059
     _servers="$(hianime_curl "$(printf "$servers_api" "$_ep_id")" | sed 's|\\"|"|g; s|server-item|\nserver-item|g')"
